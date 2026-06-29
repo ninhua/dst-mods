@@ -62,6 +62,20 @@ local function anchor_fn()
     inst.label = label
     inst.is_anim_valid = false
 
+    function inst:SetConstructionAvailable(available)
+        self.construction_available = available
+        local r, g, b = 0, 1, 0
+        if available == false then
+            r, g, b = 1, 0, 0
+        end
+
+        if self.proxy_ent and self.proxy_ent:IsValid() and self.proxy_ent.AnimState then
+            self.proxy_ent.AnimState:SetMultColour(r, g, b, 0.8)
+        elseif _RealAnimState ~= nil then
+            _RealAnimState:SetMultColour(r, g, b, 0.8)
+        end
+    end
+
     function inst:SetPreview(item)
         self.record_item = item
         self.record_name = item.name
@@ -122,7 +136,7 @@ local function anchor_fn()
                 proxy:AddTag("CLASSIFIED")
                 proxy.persists = false
 
-                -- 设置投影的绿色
+                -- Set the projection tint; material checks may turn it red later.
                 if proxy.AnimState then
                     proxy.AnimState:SetMultColour(0, 1, 0, 0.8)
 
@@ -191,6 +205,7 @@ local function anchor_fn()
         else
             self.label:Enable(false)
         end
+        self:SetConstructionAvailable(self.construction_available ~= false)
     end
 
     function inst:SetAnim(valid)

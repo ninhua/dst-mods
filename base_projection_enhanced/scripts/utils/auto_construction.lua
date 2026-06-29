@@ -1,6 +1,8 @@
 local DEPLOY_DICT = require("utils/deploys")
+local SPACING_DICT = require("utils/spacing")
 
 local AutoConstruction = {}
+local CONSTRUCTION_HISTORY = setmetatable({}, { __mode = "k" })
 
 local TARGET_TO_ITEM = {}
 for item_prefab, target_prefab in pairs(DEPLOY_DICT) do
@@ -323,6 +325,27 @@ function AutoConstruction.GetRequiredMaterialsForRecord(record)
     return materials
 end
 
+function AutoConstruction.GetRequiredMaterialsForItem(record_item)
+    local required = {}
+    local action = AutoConstruction.GetActionForRecordItem(record_item)
+    if action.kind == "build_recipe" then
+        local recipe = GetRecipe(action.recipe_name)
+        for _, ingredient in pairs(recipe and recipe.ingredients or {}) do
+            AddRequiredMaterial(required, ingredient.type, ingredient.amount or 0)
+        end
+    elseif action.kind == "deploy_item" then
+        AddRequiredMaterial(required, action.item_prefab, 1)
+    else
+        return nil, action
+    end
+
+    local materials = {}
+    for _, material in pairs(required) do
+        table.insert(materials, material)
+    end
+    return materials, action
+end
+
 function AutoConstruction.GetMaterialSummary(player, record, range)
     local materials = AutoConstruction.GetRequiredMaterialsForRecord(record)
     for _, material in ipairs(materials) do
@@ -372,7 +395,69 @@ local function IsAdminPlayer(player)
     return player ~= nil and player.Network ~= nil and player.Network:IsServerAdmin()
 end
 
+local function GetHistory(player)
+    if CONSTRUCTION_HISTORY[player] == nil then
+        CONSTRUCTION_HISTORY[player] = {}
+    end
+    return CONSTRUCTION_HISTORY[player]
+end
+
+local function GivePrefabToPlayer(player, prefab, amount)
+    if player == nil or player.components == nil or player.components.inventory == nil then
+        return
+    end
+
+    for _ = 1, amount or 1 do
+        local item = SpawnPrefab(prefab)
+        if item ~= nil and not player.components.inventory:GiveItem(item) then
+            local x, y, z = player.Transform:GetWorldPosition()
+            item.Transform:SetPosition(x, y, z)
+        end
+    end
+end
+
+local function RemoveConstructedEntity(entry)
+    local clear_range = math.max((entry.spacing or 1) * 0.55, 0.75)
+    for _, ent in ipairs(TheSim:FindEntities(entry.x, entry.y or 0, entry.z, clear_range, nil, { "player", "INLIMBO", "FX", "NOCLICK", "DECOR", "CLASSIFIED" })) do
+        if ent ~= nil and ent:IsValid() and ent.prefab == entry.prefab then
+            ent:Remove()
+            return true
+        end
+    end
+    return false
+end
+
+local function RefundMaterials(player, materials)
+    for _, material in ipairs(materials or {}) do
+        GivePrefabToPlayer(player, material.prefab, material.need or 0)
+    end
+end
+
+local function RecordConstruction(player, record_item, x, y, z, admin_enabled)
+    local materials = {}
+    if not admin_enabled then
+        materials = AutoConstruction.GetRequiredMaterialsForItem(record_item) or {}
+    end
+    table.insert(GetHistory(player), {
+        prefab = record_item.prefab,
+        x = x,
+        y = y or 0,
+        z = z,
+        spacing = SPACING_DICT[record_item.prefab] or 1,
+        materials = materials,
+        admin_enabled = admin_enabled == true,
+    })
+end
+
 local function DirectSpawnRecordItem(player, record_item, x, y, z, rotation)
+    local spacing = SPACING_DICT[record_item.prefab] or 1
+    local clear_range = math.max(spacing * 0.55, 0.75)
+    for _, ent in ipairs(TheSim:FindEntities(x, y, z, clear_range, nil, { "player", "INLIMBO", "FX", "NOCLICK", "DECOR", "CLASSIFIED" })) do
+        if ent ~= nil and ent:IsValid() and ent.Transform ~= nil and ent.persists ~= false then
+            ent:Remove()
+        end
+    end
+
     local inst = SpawnPrefab(record_item.prefab)
     if inst == nil then
         return false, "MESSAGE_CONSTRUCT_UNSUPPORTED"
@@ -435,17 +520,51 @@ function AutoConstruction.ServerConstruct(player, payload, range, admin_enabled)
         if not IsAdminPlayer(player) then
             return false, "MESSAGE_CONSTRUCT_ADMIN_ONLY"
         end
-        return DirectSpawnRecordItem(player, record_item, x, y, z, rotation)
+        local success, reason = DirectSpawnRecordItem(player, record_item, x, y, z, rotation)
+        if success then
+            RecordConstruction(player, record_item, x, y, z, true)
+        end
+        return success, reason
     end
 
     local action = AutoConstruction.GetActionForRecordItem(record_item)
+    local success, reason
     if action.kind == "build_recipe" then
-        return BuildRecipeAtPoint(player, action.recipe_name, x, y, z, rotation)
+        success, reason = BuildRecipeAtPoint(player, action.recipe_name, x, y, z, rotation)
     elseif action.kind == "deploy_item" then
-        return DeployItemAtPoint(player, action.item_prefab, x, y, z, rotation, range)
+        success, reason = DeployItemAtPoint(player, action.item_prefab, x, y, z, rotation, range)
+    else
+        return false, "MESSAGE_CONSTRUCT_UNSUPPORTED"
     end
 
-    return false, "MESSAGE_CONSTRUCT_UNSUPPORTED"
+    if success then
+        RecordConstruction(player, record_item, x, y, z, false)
+    end
+    return success, reason
+end
+
+function AutoConstruction.ClearConstructionHistory(player)
+    CONSTRUCTION_HISTORY[player] = {}
+end
+
+function AutoConstruction.RollbackConstruction(player)
+    local history = GetHistory(player)
+    if #history == 0 then
+        return false, "MESSAGE_ROLLBACK_EMPTY", 0
+    end
+
+    local rolled_back = 0
+    for idx = #history, 1, -1 do
+        local entry = history[idx]
+        RemoveConstructedEntity(entry)
+        if not entry.admin_enabled then
+            RefundMaterials(player, entry.materials)
+        end
+        history[idx] = nil
+        rolled_back = rolled_back + 1
+    end
+
+    return true, "MESSAGE_ROLLBACK_DONE", rolled_back
 end
 
 function AutoConstruction.CountPrefabServer(player, prefab, range)

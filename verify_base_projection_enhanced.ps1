@@ -25,12 +25,17 @@ $modinfo = Get-Content -Raw -Encoding UTF8 "$root\modinfo.lua"
 $requiredPatterns = @(
     @{ Text = $modmain; Pattern = 'AddModRPCHandler\(MOD_RPC_NAMESPACE,\s*"BSPJ_CONSTRUCT"'; Name = 'construct RPC' },
     @{ Text = $modmain; Pattern = 'GLOBAL\.BSPJStartAutoConstruction'; Name = 'auto construction entry' },
+    @{ Text = $modmain; Pattern = 'GLOBAL\.BSPJConstructSingleAnchor'; Name = 'single anchor construction entry' },
+    @{ Text = $modmain; Pattern = 'BSPJ_ROLLBACK_CONSTRUCT'; Name = 'rollback construction RPC' },
     @{ Text = $modmain; Pattern = 'ADMIN_FREE_BUILD'; Name = 'admin free build data' },
     @{ Text = $modmain; Pattern = 'AUTO_BUILD_PROGRESS'; Name = 'progress persistence' },
     @{ Text = $panel; Pattern = 'BUTTON_TEXT_AUTO_CONSTRUCT'; Name = 'panel auto construct button' },
+    @{ Text = $panel; Pattern = 'BUTTON_TEXT_ROLLBACK_CONSTRUCT'; Name = 'panel rollback button' },
     @{ Text = $panel; Pattern = 'BUTTON_TEXT_ADMIN_FREE_BUILD'; Name = 'panel admin toggle' },
     @{ Text = $zh; Pattern = 'MESSAGE_CONSTRUCT_DONE'; Name = 'Chinese construction strings' },
+    @{ Text = $zh; Pattern = 'MESSAGE_ROLLBACK_DONE'; Name = 'Chinese rollback strings' },
     @{ Text = $en; Pattern = 'MESSAGE_CONSTRUCT_DONE'; Name = 'English construction strings' },
+    @{ Text = $en; Pattern = 'MESSAGE_ROLLBACK_DONE'; Name = 'English rollback strings' },
     @{ Text = $modinfo; Pattern = 'client_only_mod = false'; Name = 'server-enabled modinfo' },
     @{ Text = $modinfo; Pattern = 'all_clients_require_mod = true'; Name = 'all-clients modinfo' }
 )

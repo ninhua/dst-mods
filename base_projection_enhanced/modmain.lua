@@ -420,6 +420,17 @@ AddModRPCHandler(MOD_RPC_NAMESPACE, "BSPJ_CONSTRUCT", function(player, payload)
     end
 end)
 
+AddModRPCHandler(MOD_RPC_NAMESPACE, "BSPJ_CLEAR_CONSTRUCT_HISTORY", function(player)
+    AutoConstruction.ClearConstructionHistory(player)
+end)
+
+AddModRPCHandler(MOD_RPC_NAMESPACE, "BSPJ_ROLLBACK_CONSTRUCT", function(player)
+    local _, message_key, count = AutoConstruction.RollbackConstruction(player)
+    if player ~= nil and player.components ~= nil and player.components.talker ~= nil then
+        player.components.talker:Say(BSPJGetMessage(message_key, count))
+    end
+end)
+
 ------------------------------------------------------------------------------------
 if not IS_DEDICATED then
 local last_best_anchor
@@ -1024,9 +1035,151 @@ local function GetOrderedRecordAnchors()
         table.insert(anchors, anchor)
     end
     table.sort(anchors, function(a, b)
+        if BSPJ.DATA.ORDER_TIPS and a.record_spacing ~= b.record_spacing then
+            return (a.record_spacing or 0) > (b.record_spacing or 0)
+        end
         return (a.record_idx or 0) < (b.record_idx or 0)
     end)
     return anchors
+end
+
+local function RefreshProjectionAvailability()
+    if not GLOBAL.IsBSPJPlayHelperReady() then
+        return
+    end
+
+    if BSPJ.DATA.ADMIN_FREE_BUILD then
+        for anchor in pairs(GLOBAL.BASE_PLAY_HELPER.anchors) do
+            if anchor ~= nil and anchor:IsValid() and anchor.SetConstructionAvailable then
+                anchor:SetConstructionAvailable(true)
+            end
+        end
+        return
+    end
+
+    local available = {}
+    for _, material in ipairs(AutoConstruction.GetMaterialSummary(ThePlayer, BSPJ.LAST_RECORD, BSPJ.DATA.AUTO_BUILD_RANGE)) do
+        available[material.prefab] = material.have or 0
+    end
+
+    for _, anchor in ipairs(GetOrderedRecordAnchors()) do
+        if anchor ~= nil and anchor:IsValid() and anchor.SetConstructionAvailable then
+            local materials = AutoConstruction.GetRequiredMaterialsForItem(anchor.record_item)
+            local can_build = materials ~= nil
+            for _, material in ipairs(materials or {}) do
+                if (available[material.prefab] or 0) < (material.need or 0) then
+                    can_build = false
+                    break
+                end
+            end
+            if can_build then
+                for _, material in ipairs(materials or {}) do
+                    available[material.prefab] = (available[material.prefab] or 0) - (material.need or 0)
+                end
+            end
+            anchor:SetConstructionAvailable(can_build)
+        end
+    end
+end
+GLOBAL.BSPJRefreshProjectionAvailability = RefreshProjectionAvailability
+
+local function SendConstructAnchor(anchor)
+    local item = anchor ~= nil and anchor.record_item or nil
+    if anchor == nil or item == nil then
+        return false, "MESSAGE_CONSTRUCT_UNSUPPORTED"
+    end
+
+    local can_build = true
+    local action
+    local missing
+    if not BSPJ.DATA.ADMIN_FREE_BUILD then
+        can_build, action, missing = AutoConstruction.CanClientConstruct(ThePlayer, item, BSPJ.DATA.AUTO_BUILD_RANGE)
+    else
+        action = AutoConstruction.GetActionForRecordItem(item)
+    end
+
+    if action == nil then
+        action = AutoConstruction.GetActionForRecordItem(item)
+    end
+
+    if action.kind == "unsupported" then
+        return false, "MESSAGE_CONSTRUCT_UNSUPPORTED"
+    end
+
+    if not can_build then
+        local detail = AutoConstruction.FormatMissingDetails(missing)
+        if detail ~= "" then
+            return false, "MESSAGE_CONSTRUCT_MISSING_DETAIL", detail
+        end
+        return false, AutoConstruction.GetReasonTextKey(action)
+    end
+
+    local x, y, z = anchor:GetPosition():Get()
+    local payload = json.encode({
+        x = x,
+        y = y,
+        z = z,
+        rotation = item.rotation or 0,
+        admin_mode = BSPJ.DATA.ADMIN_FREE_BUILD,
+        record_item = {
+            prefab = item.prefab,
+            rotation = item.rotation or 0,
+        }
+    })
+    SendModRPCToServer(MOD_RPC[MOD_RPC_NAMESPACE]["BSPJ_CONSTRUCT"], payload)
+
+    anchor.AnimState:SetAddColour(0.5, 0.5, 0.5, 0)
+    if anchor.Hide then
+        anchor:Hide()
+    end
+    return true
+end
+
+local function SayConstructFailure(message_key, detail)
+    if detail ~= nil then
+        ThePlayer.components.talker:Say(BSPJGetMessage(message_key, detail))
+    else
+        ThePlayer.components.talker:Say(BSPJGetMessage(message_key))
+    end
+end
+
+GLOBAL.BSPJConstructSingleAnchor = function(anchor)
+    if not GLOBAL.IsBSPJPlayHelperReady() or BSPJ.LAST_RECORD == nil then
+        ThePlayer.components.talker:Say(BSPJGetMessage("MESSAGE_LAST_NOT_FOUND"))
+        return false
+    end
+
+    if BSPJ.DATA.ADMIN_FREE_BUILD and TheNet:GetIsClient() and not TheNet:GetIsServerAdmin() then
+        ThePlayer.components.talker:Say(BSPJGetMessage("MESSAGE_CONSTRUCT_ADMIN_ONLY"))
+        return false
+    end
+
+    kill_auto_thread()
+
+    local ok, message_key, detail = SendConstructAnchor(anchor)
+    if ok then
+        if controls and controls.BSPJPlayPanel then
+            controls.BSPJPlayPanel:UpdateMaterialSummary(BSPJ.LAST_RECORD)
+        else
+            RefreshProjectionAvailability()
+        end
+        return true
+    end
+
+    SayConstructFailure(message_key, detail)
+    return false
+end
+
+GLOBAL.BSPJRollbackAutoConstruction = function()
+    kill_auto_thread()
+    SendModRPCToServer(MOD_RPC[MOD_RPC_NAMESPACE]["BSPJ_ROLLBACK_CONSTRUCT"])
+    ThePlayer:DoTaskInTime(FRAMES * 6, function()
+        if controls and controls.BSPJPlayPanel then
+            controls.BSPJPlayPanel:UpdateMaterialSummary(BSPJ.LAST_RECORD)
+        else
+            RefreshProjectionAvailability()
+        end
+    end)
 end
 
 GLOBAL.BSPJStartAutoConstruction = function()
@@ -1041,6 +1194,7 @@ GLOBAL.BSPJStartAutoConstruction = function()
     end
 
     kill_auto_thread()
+    SendModRPCToServer(MOD_RPC[MOD_RPC_NAMESPACE]["BSPJ_CLEAR_CONSTRUCT_HISTORY"])
 
     local anchors = GetOrderedRecordAnchors()
     if #anchors == 0 then
@@ -1055,65 +1209,22 @@ GLOBAL.BSPJStartAutoConstruction = function()
         local idx = start_idx
         while idx <= #anchors do
             local anchor = anchors[idx]
-            local item = anchor ~= nil and anchor.record_item or nil
-            if anchor == nil or item == nil then
+            local ok, message_key, detail = SendConstructAnchor(anchor)
+            if not ok then
                 SaveAutoBuildProgress(idx)
+                SayConstructFailure(message_key, detail)
                 ThePlayer.components.talker:Say(BSPJGetMessage("MESSAGE_CONSTRUCT_STOP", idx, #anchors))
                 break
             end
 
-            local can_build = true
-            local action
-            local missing
-            if not BSPJ.DATA.ADMIN_FREE_BUILD then
-                can_build, action, missing = AutoConstruction.CanClientConstruct(ThePlayer, item, BSPJ.DATA.AUTO_BUILD_RANGE)
-            else
-                action = AutoConstruction.GetActionForRecordItem(item)
-            end
-
-            if action == nil then
-                action = AutoConstruction.GetActionForRecordItem(item)
-            end
-
-            if action.kind == "unsupported" then
-                SaveAutoBuildProgress(idx)
-                ThePlayer.components.talker:Say(BSPJGetMessage("MESSAGE_CONSTRUCT_UNSUPPORTED"))
-                break
-            end
-
-            if not can_build then
-                SaveAutoBuildProgress(idx)
-                local detail = AutoConstruction.FormatMissingDetails(missing)
-                if detail ~= "" then
-                    ThePlayer.components.talker:Say(BSPJGetMessage("MESSAGE_CONSTRUCT_MISSING_DETAIL", detail))
-                else
-                    ThePlayer.components.talker:Say(BSPJGetMessage(AutoConstruction.GetReasonTextKey(action)))
-                end
-                break
-            end
-
-            local x, y, z = anchor:GetPosition():Get()
-            local payload = json.encode({
-                x = x,
-                y = y,
-                z = z,
-                rotation = item.rotation or 0,
-                admin_mode = BSPJ.DATA.ADMIN_FREE_BUILD,
-                record_item = {
-                    prefab = item.prefab,
-                    rotation = item.rotation or 0,
-                }
-            })
-            SendModRPCToServer(MOD_RPC[MOD_RPC_NAMESPACE]["BSPJ_CONSTRUCT"], payload)
-
-            anchor.AnimState:SetAddColour(0.5, 0.5, 0.5, 0)
             Sleep(work_delay)
-            if anchor and anchor.Hide then
-                anchor:Hide()
-            end
-
             idx = idx + 1
             SaveAutoBuildProgress(idx)
+            if controls and controls.BSPJPlayPanel then
+                controls.BSPJPlayPanel:UpdateMaterialSummary(BSPJ.LAST_RECORD)
+            else
+                RefreshProjectionAvailability()
+            end
         end
 
         if idx > #anchors then
@@ -1346,6 +1457,10 @@ TheInput:AddMouseButtonHandler(function(button, down)
             return
         end
         if button == MOUSEBUTTON_LEFT then
+            if GLOBAL.IsBSPJPlayHelperReady() and anchor_pos and last_best_anchor and last_best_anchor.record_item then
+                GLOBAL.BSPJConstructSingleAnchor(last_best_anchor)
+                return
+            end
             if not GLOBAL.IsBSPJPlayHelperReady() then
                 GLOBAL.BASE_PLAY_HELPER = SpawnPrefab('base_play_helper')
                 GLOBAL.BASE_PLAY_HELPER:UpdatePos(GetOrCapturePos())

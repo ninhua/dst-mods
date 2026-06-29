@@ -860,11 +860,11 @@ end
 
 local function GetAutoConstructMaterialSummary(record)
     if record == nil then
-        return STRINGS.BSPJ.MATERIAL_SUMMARY_EMPTY, false
+        return {}, false
     end
 
     local materials = AutoConstruction.GetMaterialSummary(ThePlayer, record, BSPJ.DATA.AUTO_BUILD_RANGE)
-    return string.format(STRINGS.BSPJ.MATERIAL_SUMMARY_FORMAT, AutoConstruction.FormatMaterialSummary(materials, 5)), AutoConstruction.HasMissingMaterials(materials)
+    return materials, AutoConstruction.HasMissingMaterials(materials)
 end
 
 local BSPJAnnounceList = Class(Screen, function(self)
@@ -1320,13 +1320,11 @@ local BSPJPlayPanel = Class(Widget, function(self)
     self.title_text = title_text
     table.insert(buttons, title_text)
 
-    local material_summary_text = self.root:AddChild(Text(BODYTEXTFONT, 20))
-    material_summary_text:SetString("")
-    material_summary_text:SetHAlign(ANCHOR_MIDDLE)
-    material_summary_text:SetRegionSize(430, 70)
-    material_summary_text:SetPosition(0, -285)
-    self.material_summary_text = material_summary_text
-    table.insert(buttons, material_summary_text)
+    local material_summary_root = self.root:AddChild(Widget("material-summary-root"))
+    material_summary_root:SetPosition(0, -285)
+    self.material_summary_root = material_summary_root
+    self.material_summary_widgets = {}
+    table.insert(buttons, material_summary_root)
 
     table.insert(buttons, AddButton(-150, -80, 100, 40, STRINGS.BSPJ.BUTTON_TEXT_POS_AT_PLAYER, function()
         if not IsBSPJPlayHelperReady() then
@@ -1380,6 +1378,10 @@ local BSPJPlayPanel = Class(Widget, function(self)
 
     table.insert(buttons, AddButton(150, -240, 100, 40, STRINGS.BSPJ.BUTTON_TEXT_AUTO_CONSTRUCT, function()
         BSPJStartAutoConstruction()
+    end))
+
+    table.insert(buttons, AddButton(50, -240, 100, 40, STRINGS.BSPJ.BUTTON_TEXT_ROLLBACK_CONSTRUCT, function()
+        BSPJRollbackAutoConstruction()
     end))
 
     local function _norm_angle(t)
@@ -1493,21 +1495,70 @@ function BSPJPlayPanel:UpdateTitle()
 end
 
 function BSPJPlayPanel:UpdateMaterialSummary(record)
-    if self.material_summary_text == nil then
+    if self.material_summary_root == nil then
         return
     end
+
+    for _, widget in ipairs(self.material_summary_widgets) do
+        widget:Kill()
+    end
+    self.material_summary_widgets = {}
 
     if record == nil then
-        self.material_summary_text:SetString("")
+        if BSPJRefreshProjectionAvailability then
+            BSPJRefreshProjectionAvailability()
+        end
         return
     end
 
-    local summary, has_missing = GetAutoConstructMaterialSummary(record)
-    self.material_summary_text:SetString(summary)
-    if has_missing then
-        self.material_summary_text:SetColour(1, 0.35, 0.25, 1)
+    local materials = GetAutoConstructMaterialSummary(record)
+    if #materials == 0 then
+        local text = self.material_summary_root:AddChild(Text(BODYTEXTFONT, 20))
+        text:SetString(STRINGS.BSPJ.MATERIAL_SUMMARY_EMPTY)
+        text:SetColour(0.55, 1, 0.55, 1)
+        text:SetHAlign(ANCHOR_MIDDLE)
+        text:SetRegionSize(430, 24)
+        table.insert(self.material_summary_widgets, text)
     else
-        self.material_summary_text:SetColour(0.55, 1, 0.55, 1)
+        local prefix = self.material_summary_root:AddChild(Text(BODYTEXTFONT, 20))
+        prefix:SetString(STRINGS.BSPJ.MATERIAL_SUMMARY_LABEL or "材料：")
+        prefix:SetColour(1, 1, 1, 1)
+        prefix:SetHAlign(ANCHOR_LEFT)
+        prefix:SetRegionSize(54, 24)
+        prefix:SetPosition(-215, 0)
+        table.insert(self.material_summary_widgets, prefix)
+
+        local x = -160
+        local max_items = 5
+        for idx, material in ipairs(materials) do
+            if idx > max_items then
+                local more = self.material_summary_root:AddChild(Text(BODYTEXTFONT, 20))
+                more:SetString(string.format(STRINGS.BSPJ.MATERIAL_SUMMARY_MORE, #materials - max_items))
+                more:SetColour(1, 1, 1, 1)
+                more:SetHAlign(ANCHOR_LEFT)
+                more:SetRegionSize(90, 24)
+                more:SetPosition(x, 0)
+                table.insert(self.material_summary_widgets, more)
+                break
+            end
+
+            local part = self.material_summary_root:AddChild(Text(BODYTEXTFONT, 20))
+            part:SetString(string.format("%s %s/%s%s", material.name or material.prefab, tostring(material.have or 0), tostring(material.need or 0), idx < math.min(#materials, max_items) and STRINGS.BSPJ.TITLE_TEXT_COMMA or ""))
+            if (material.missing or 0) > 0 then
+                part:SetColour(1, 0.25, 0.18, 1)
+            else
+                part:SetColour(0.25, 1, 0.25, 1)
+            end
+            part:SetHAlign(ANCHOR_LEFT)
+            part:SetRegionSize(118, 24)
+            part:SetPosition(x, 0)
+            table.insert(self.material_summary_widgets, part)
+            x = x + 118
+        end
+    end
+
+    if BSPJRefreshProjectionAvailability then
+        BSPJRefreshProjectionAvailability()
     end
 end
 

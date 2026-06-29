@@ -4,6 +4,44 @@
 
 ## 2026-06-30
 
+### 新增：投影点材料状态、单点施工、撤回施工
+- 目标：
+  - 材料概览按单项材料独立染色，够材料显示绿色，不够显示红色。
+  - 投影物本身也按当前可施工状态染色，当前材料够施工的投影为绿色，不够为红色。
+  - 点击单个投影物即可只施工这一项，材料不够时只提示，不影响其他投影点。
+  - 一键施工按顺序提示的施工顺序依次施工，材料不足时保留断点并停止。
+  - 管理员直放模式下，施工前自动清理目标位置附近阻碍。
+  - 新增撤回施工，施工完成或中断后都可按本轮历史倒序拆除并返还普通模式消耗的材料。
+- 涉及文件：
+  - `base_projection_enhanced/modmain.lua`
+  - `base_projection_enhanced/scripts/utils/auto_construction.lua`
+  - `base_projection_enhanced/scripts/prefabs/base_projection.lua`
+  - `base_projection_enhanced/scripts/widgets/BSPJPanel.lua`
+  - `base_projection_enhanced/languages/Chinese.lua`
+  - `base_projection_enhanced/languages/English.lua`
+  - `verify_base_projection_enhanced.ps1`
+  - `verify_missing_material_details.ps1`
+- 代码改动：
+  - `base_anchor` 新增 `SetConstructionAvailable(available)`，同步控制锚点和代理投影颜色。
+  - `BSPJPlayPanel` 的材料概览改为多个文本片段，每项材料按 `have/need` 独立设置红绿颜色。
+  - `AutoConstruction.GetRequiredMaterialsForItem(record_item)` 支持按单个投影项计算材料需求。
+  - `BSPJRefreshProjectionAvailability()` 根据当前材料数量和施工顺序，逐个判断投影点是否可施工。
+  - `BSPJConstructSingleAnchor(anchor)` 支持点击单个投影点施工。
+  - `GetOrderedRecordAnchors()` 在开启顺序提示时优先按 `record_spacing` 从大到小施工，再按录入序号兜底。
+  - 管理员直放的 `DirectSpawnRecordItem()` 会先清理目标附近可移除阻碍，再生成目标实体。
+  - 服务端新增施工历史：
+    - `ClearConstructionHistory(player)`
+    - `RollbackConstruction(player)`
+  - 新增 RPC：
+    - `BSPJ_CLEAR_CONSTRUCT_HISTORY`
+    - `BSPJ_ROLLBACK_CONSTRUCT`
+  - 投影面板新增 `撤回施工` 按钮。
+- 验证：
+  - `verify_base_projection_enhanced.ps1: OK`
+  - `verify_missing_material_details.ps1: OK`
+- Git：
+  - 本次修改会提交并推送到 `ninhua/dst-mods`。
+
 ### 新增：选择投影后显示材料概览
 - 目标：
   - 在列表选择/应用投影后，直接显示整份蓝图需要哪些材料。

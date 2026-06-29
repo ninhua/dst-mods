@@ -13,8 +13,13 @@ $checks = @(
     @{ Text = $auto; Pattern = 'return false,\s*action,\s*missing'; Name = 'CanClientConstruct returns missing details' },
     @{ Text = $panel; Pattern = 'GetAutoConstructMaterialSummary'; Name = 'panel material summary calculator' },
     @{ Text = $panel; Pattern = 'UpdateMaterialSummary'; Name = 'panel material summary updater' },
+    @{ Text = $panel; Pattern = 'material_summary_widgets'; Name = 'per-material summary widgets' },
+    @{ Text = $panel; Pattern = 'material\.missing'; Name = 'per-material color decision' },
     @{ Text = $panel; Pattern = 'MATERIAL_SUMMARY'; Name = 'panel material summary localized text' },
     @{ Text = $modmain; Pattern = 'MESSAGE_CONSTRUCT_MISSING_DETAIL'; Name = 'modmain uses missing detail message' },
+    @{ Text = $modmain; Pattern = 'GetOrderedRecordAnchors'; Name = 'auto build ordered anchors' },
+    @{ Text = $modmain; Pattern = 'BSPJRefreshProjectionAvailability'; Name = 'projection availability refresh' },
+    @{ Text = $modmain; Pattern = 'BSPJConstructSingleAnchor'; Name = 'single projection construction' },
     @{ Text = $zh; Pattern = 'MESSAGE_CONSTRUCT_MISSING_DETAIL'; Name = 'Chinese missing detail string' },
     @{ Text = $en; Pattern = 'MESSAGE_CONSTRUCT_MISSING_DETAIL'; Name = 'English missing detail string' }
 )
